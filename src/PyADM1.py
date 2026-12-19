@@ -142,7 +142,7 @@ initial_state = pd.read_csv("digester_initial.csv")
 
 # Function to set influent values for influent state variables at each simulation step
 def setInfluent(i):
-    global S_su_in, S_aa_in, S_fa_in, S_va_in, S_bu_in, S_pro_in, S_ac_in, S_h2_in,S_ch4_in, S_IC_in, S_IN_in, S_I_in,X_xc_in, X_ch_in,X_pr_in,X_li_in,X_su_in,X_aa_in,X_fa_in,X_c4_in,X_pro_in,X_ac_in,X_h2_in,X_I_in,S_cation_in,S_anion_in
+    global q_ad, S_su_in, S_aa_in, S_fa_in, S_va_in, S_bu_in, S_pro_in, S_ac_in, S_h2_in,S_ch4_in, S_IC_in, S_IN_in, S_I_in,X_xc_in, X_ch_in,X_pr_in,X_li_in,X_su_in,X_aa_in,X_fa_in,X_c4_in,X_pro_in,X_ac_in,X_h2_in,X_I_in,S_cation_in,S_anion_in
     ##variable definition
     # Input values (influent/feed) 
     S_su_in = influent_state['S_su'][i] #kg COD.m^-3
@@ -173,6 +173,8 @@ def setInfluent(i):
     
     S_cation_in = influent_state['S_cation'][i] #kmole.m^-3
     S_anion_in = influent_state['S_anion'][i] #kmole.m^-3
+    if 'Q' in influent_state.columns:
+        q_ad = float(influent_state['Q'][i]) #m^3.d^-1
     
 
 # initiate variables (initial values for the reactor state at the initial time (t0)
@@ -230,8 +232,8 @@ n_h2 =  (3.0 / (pH_UL_h2 - pH_LL_h2))
 #pH equation
 pH = - np.log10(S_H_ion)
 
+q_ad =  178.4674 #m^3.d^-1 initial flow rate (fallback when influent CSV has no 'Q' column)
 setInfluent(0) #setting the influent for the initial time (t0) to be ready for the start of the simulation
-q_ad =  178.4674 #m^3.d^-1 initial flow rate (can be modified during the simulation by the control algorithm)
 
 
 state_zero = [S_su,
@@ -434,7 +436,7 @@ def ADM1_ODE(t, state_zero):
   q_gas =  (k_p * (p_gas- p_atm))
   if q_gas < 0:    q_gas = 0
 
-  q_ch4 = q_gas * (p_gas_ch4/p_gas) # methane flow
+  q_ch4 = q_gas * (p_gas_ch4 / p_gas) if p_gas > 0 else 0 # methane flow
 
   # gas transfer rates from Rosen et al (2006) BSM2 report
   Rho_T_8 =  (k_L_a * (S_h2 - 16 * K_H_h2 * p_gas_h2))
@@ -556,7 +558,7 @@ def simulate(t_step, solvermethod):
 
 # Function for DAE equations adopted from the Rosen et al (2006) BSM2 report bmadm1_report
 def DAESolve():
-  global S_va_ion, S_bu_ion, S_pro_ion, S_ac_ion, S_hco3_ion, S_nh3, S_H_ion, pH, p_gas_h2, S_h2, S_nh4_ion, S_co2, P_gas, q_gas
+  global S_va_ion, S_bu_ion, S_pro_ion, S_ac_ion, S_hco3_ion, S_nh3, S_H_ion, pH, p_gas_h2, S_h2, S_nh4_ion, S_co2, p_gas, q_gas
   
   ##  DAE calculations 
   eps = 0.0000001
@@ -592,9 +594,9 @@ def DAESolve():
   
   #DAE solver for S_h2 from Rosen et al. (2006) 
   while ((S_h2delta > tol or S_h2delta < -tol) and (j <= maxIter)):
-    I_pH_aa = (K_pH_aa ** nn_aa) / (prevS_H_ion ** nn_aa + K_pH_aa ** nn_aa)
+    I_pH_aa = (K_pH_aa ** nn_aa) / (S_H_ion ** nn_aa + K_pH_aa ** nn_aa)
   
-    I_pH_h2 = (K_pH_h2 ** n_h2) / (prevS_H_ion ** n_h2 + K_pH_h2 ** n_h2)
+    I_pH_h2 = (K_pH_h2 ** n_h2) / (S_H_ion ** n_h2 + K_pH_h2 ** n_h2)
     I_IN_lim = 1 / (1 + (K_S_IN / S_IN))
     I_h2_fa = 1 / (1 + (S_h2 / K_I_h2_fa))
     I_h2_c4 = 1 / (1 + (S_h2 / K_I_h2_c4))
@@ -615,7 +617,7 @@ def DAESolve():
     Rho_9 = k_m_c4 * (S_bu / (K_S_c4 + S_bu)) * X_c4 * (S_bu / (S_bu + S_va+ 1e-6)) * I_9  # Uptake of butyrate
     Rho_10 = k_m_pro * (S_pro / (K_S_pro + S_pro)) * X_pro * I_10  # Uptake of propionate
     Rho_12 = k_m_h2 * (S_h2 / (K_S_h2 + S_h2)) * X_h2 * I_12  # Uptake of hydrogen
-    p_gas_h2 = S_gas_h2 * R * T_ad / 16
+    p_gas_h2 = S_gas_h2 * R * T_op / 16
     Rho_T_8 = k_L_a * (S_h2 - 16 * K_H_h2 * p_gas_h2)
     S_h2delta = q_ad / V_liq * (S_h2_in - S_h2) + (1 - Y_su) * f_h2_su * Rho_5 + (1 - Y_aa) * f_h2_aa * Rho_6 + (1 - Y_fa) * 0.3 * Rho_7 + (1 - Y_c4) * 0.15 * Rho_8 + (1 - Y_c4) * 0.2 * Rho_9 + (1 - Y_pro) * 0.43 * Rho_10 - Rho_12 - Rho_T_8
     S_h2gradeq = - 1.0 / V_liq * q_ad - 3.0 / 10.0 * (1 - Y_fa) * k_m_fa * S_fa / (K_S_fa + S_fa) * X_fa * I_pH_aa / (1 + K_S_IN / S_IN) / ((1 + S_h2 / K_I_h2_fa) * (1 + S_h2 / K_I_h2_fa)) / K_I_h2_fa - 3.0 / 20.0 * (1 - Y_c4) * k_m_c4 * S_va * S_va / (K_S_c4 + S_va) * X_c4 / (S_bu + S_va + eps) * I_pH_aa / (1 + K_S_IN / S_IN) / ((1 + S_h2 / K_I_h2_c4 ) * (1 + S_h2 / K_I_h2_c4 )) / K_I_h2_c4 - 1.0 / 5.0 * (1 - Y_c4) * k_m_c4 * S_bu * S_bu / (K_S_c4 + S_bu) * X_c4 / (S_bu + S_va + eps) * I_pH_aa / (1 + K_S_IN / S_IN) / ((1 + S_h2 / K_I_h2_c4 ) * (1 + S_h2 / K_I_h2_c4 )) / K_I_h2_c4 - 43.0 / 100.0 * (1 - Y_pro) * k_m_pro * S_pro / (K_S_pro + S_pro) * X_pro * I_pH_aa / (1 + K_S_IN / S_IN) / ((1 + S_h2 / K_I_h2_pro ) * (1 + S_h2 / K_I_h2_pro )) / K_I_h2_pro - k_m_h2 / (K_S_h2 + S_h2) * X_h2 * I_pH_h2 / (1 + K_S_IN / S_IN) + k_m_h2 * S_h2 / ((K_S_h2 + S_h2) * (K_S_h2 + S_h2)) * X_h2 * I_pH_h2 / (1 + K_S_IN / S_IN) - k_L_a
@@ -628,23 +630,21 @@ def DAESolve():
 t = influent_state['time']
 
 
-# Initiate the cache data frame for storing simulation results
-simulate_results = pd.DataFrame([state_zero])
+# Initiate the cache for storing simulation results
 columns = ["S_su", "S_aa", "S_fa", "S_va", "S_bu", "S_pro", "S_ac", "S_h2", "S_ch4", "S_IC", "S_IN", "S_I", "X_xc", "X_ch", "X_pr", "X_li", "X_su", "X_aa", "X_fa", "X_c4", "X_pro", "X_ac", "X_h2", "X_I", "S_cation", "S_anion", "pH", "S_va_ion", "S_bu_ion", "S_pro_ion", "S_ac_ion", "S_hco3_ion", "S_co2", "S_nh3", "S_nh4_ion", "S_gas_h2", "S_gas_ch4", "S_gas_co2"]
-simulate_results.columns = columns
+simulate_rows = [state_zero]
 
 # Setting the solver method for the simulate function
 solvermethod = 'DOP853'
 t0=0
 n=0
 
-# Initiate cache data frame for storing gasflow values
-initflow = {'q_gas': [0], 'q_ch4': [0]}
-gasflow = pd.DataFrame(initflow)
+# Initiate cache for storing gasflow values
+gasflow_rows = [{'q_gas': 0, 'q_ch4': 0}]
 total_ch4 = 0
 
 # Initiate cache data frame for storing feedflow values
-initq = {'q_ad' : [170]}
+initq = {'q_ad' : [q_ad]}
 feedflow = pd.DataFrame(initq)
 
 
@@ -677,24 +677,26 @@ for u in t[1:]:
   if q_gas < 0:    
     q_gas = 0
   
-  q_ch4 = q_gas * (p_gas_ch4/p_gas) # methane flow
+  q_ch4 = q_gas * (p_gas_ch4 / p_gas) if p_gas > 0 else 0 # methane flow
   if q_ch4 < 0:
     q_ch4 = 0
 
-  flowtemp = {'q_gas' : q_gas, 'q_ch4' : q_ch4}
-  gasflow = gasflow.append(flowtemp, ignore_index=True)
+  gasflow_rows.append({'q_gas' : q_gas, 'q_ch4' : q_ch4})
 
   S_nh4_ion =  (S_IN - S_nh3)
   S_co2 =  (S_IC - S_hco3_ion)
-  total_ch4 = total_ch4 + q_ch4 
+  dt = u - t0
+  total_ch4 = total_ch4 + q_ch4 * dt
 
 
   #state transfer
   state_zero = [S_su, S_aa, S_fa, S_va, S_bu, S_pro, S_ac, S_h2, S_ch4, S_IC, S_IN, S_I, X_xc, X_ch, X_pr, X_li, X_su, X_aa, X_fa, X_c4, X_pro, X_ac, X_h2, X_I, S_cation, S_anion, S_H_ion, S_va_ion, S_bu_ion, S_pro_ion, S_ac_ion, S_hco3_ion, S_co2, S_nh3, S_nh4_ion, S_gas_h2, S_gas_ch4, S_gas_co2]
   
-  dfstate_zero = pd.DataFrame([state_zero], columns = columns)
-  simulate_results = simulate_results.append(dfstate_zero)
+  simulate_rows.append(state_zero)
   t0 = u
+
+gasflow = pd.DataFrame(gasflow_rows)
+simulate_results = pd.DataFrame(simulate_rows, columns = columns)
       
 
 # Write the dynamic simulation resutls to csv
@@ -719,7 +721,7 @@ simulate_results.to_csv("dynamic_out.csv", index = False)
 #   Matlabinteg = integrate.trapz(MatlabOut[i] , MatlabOut.time)
 #   pyinteg = integrate.trapz(pyOut[i] , pyOut.time)
 #   results =pd.DataFrame([[MatlabOut[i].name, Matlabinteg/280, pyinteg/280, abs(pyinteg-Matlabinteg)/280]], columns=["state", "Matlab", "Python", "error"])
-#   ringtest = ringtest.append(results)
+#   ringtest = pd.concat([ringtest, results], ignore_index=True)
 #   print("Matlab " + MatlabOut[i].name + " average = " + str(Matlabinteg/280) + " Python " +  pyOut[i].name + " average = " + str(pyinteg/280) + " Error =" + str(abs(pyinteg-Matlabinteg)/280))
   
 # ringtest.to_csv("ringtest.csv", index = False)
